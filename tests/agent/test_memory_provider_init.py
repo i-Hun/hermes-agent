@@ -131,6 +131,102 @@ def test_aiagent_forwards_user_id_alt_to_memory_provider():
     assert seen == [notice]  # late-bound: resolves agent.notice_callback at call time
 
 
+def test_oneshot_agent_passes_session_source_to_memory_provider(monkeypatch):
+    """A one-shot session tells the provider apart from a live CLI chat (same platform/agent_context)
+    so it can skip writing memory that no later session will read."""
+    monkeypatch.setenv("HERMES_SINGLE_QUERY_SESSION", "1")
+    provider = RecordingMemoryProvider()
+    cfg = {"memory": {"provider": "recording"}, "agent": {}}
+
+    with (
+        patch("hermes_cli.config.load_config", return_value=cfg), patch("hermes_cli.config.load_config_readonly", return_value=cfg),
+        patch("plugins.memory.load_memory_provider", return_value=provider),
+        patch("agent.model_metadata.get_model_context_length", return_value=204_800),
+        patch("tools.schemas.get_tool_definitions", return_value=[]),
+        patch("tools.schemas.check_toolset_requirements", return_value={}),
+        patch("agent.process_bootstrap.OpenAI"),
+    ):
+        from run_agent import AIAgent
+
+        AIAgent(
+            api_key="test-key-1234567890",
+            base_url="https://openrouter.ai/api/v1",
+            quiet_mode=True,
+            skip_context_files=True,
+            skip_memory=False,
+        )
+
+    assert provider.init_kwargs["platform"] == "cli"
+    assert provider.init_kwargs["agent_context"] == "primary"
+    assert provider.init_kwargs["session_source"] == "oneshot"
+
+
+def test_live_agent_omits_session_source_from_memory_provider_kwargs():
+    """A live chat keeps its kwargs untouched: no ``session_source`` key."""
+    provider = RecordingMemoryProvider()
+    cfg = {"memory": {"provider": "recording"}, "agent": {}}
+
+    with (
+        patch("hermes_cli.config.load_config", return_value=cfg), patch("hermes_cli.config.load_config_readonly", return_value=cfg),
+        patch("plugins.memory.load_memory_provider", return_value=provider),
+        patch("agent.model_metadata.get_model_context_length", return_value=204_800),
+        patch("tools.schemas.get_tool_definitions", return_value=[]),
+        patch("tools.schemas.check_toolset_requirements", return_value={}),
+        patch("agent.process_bootstrap.OpenAI"),
+    ):
+        from run_agent import AIAgent
+
+        AIAgent(
+            api_key="test-key-1234567890",
+            base_url="https://openrouter.ai/api/v1",
+            quiet_mode=True,
+            skip_context_files=True,
+            skip_memory=False,
+        )
+
+    assert "session_source" not in provider.init_kwargs
+
+
+def _memory_init_kwargs_agent():
+    """Minimal agent surface for ``_memory_provider_init_kwargs``: no ``_oneshot_session`` cache."""
+    from agent.agent_init_params import _GATEWAY_IDENTITY_PARAMS
+
+    return SimpleNamespace(
+        session_id="sess-policy",
+        _session_db=None,
+        _emit_notice=lambda notice: None,
+        session_cwd="",
+        **{f"_{ident}": None for ident in _GATEWAY_IDENTITY_PARAMS},
+    )
+
+
+def test_oneshot_gateway_policy_sets_session_source(monkeypatch):
+    """A gateway-launched one-shot marks itself through the frozen session policy, not the env."""
+    monkeypatch.setattr("gateway.session_policy.active_policy", lambda: SimpleNamespace(source="oneshot"))
+    agent = _memory_init_kwargs_agent()
+    assert not hasattr(agent, "_oneshot_session")
+
+    from agent.agent_init_memory_provider import _memory_provider_init_kwargs
+
+    kwargs = _memory_provider_init_kwargs(agent, "gateway")
+    assert kwargs["session_source"] == "oneshot"
+    assert agent._oneshot_session is True
+
+
+def test_session_policy_wins_over_env_for_session_source(monkeypatch):
+    """``kanban`` policy is not a one-shot even when the client process exported the ``-q`` env."""
+    monkeypatch.setenv("HERMES_SINGLE_QUERY_SESSION", "1")
+    monkeypatch.setattr("gateway.session_policy.active_policy", lambda: SimpleNamespace(source="kanban"))
+    agent = _memory_init_kwargs_agent()
+    assert not hasattr(agent, "_oneshot_session")
+
+    from agent.agent_init_memory_provider import _memory_provider_init_kwargs
+
+    kwargs = _memory_provider_init_kwargs(agent, "gateway")
+    assert "session_source" not in kwargs
+    assert agent._oneshot_session is False
+
+
 class CoreShadowProvider:
     """Provider that tries to register tools shadowing built-in core tools."""
 

@@ -126,6 +126,11 @@ def _memory_provider_init_kwargs(agent, platform) -> dict[str, Any]:
         "agent_context": getattr(agent, "memory_agent_context", None)
         or (platform if platform in ("cron", "subagent") else "primary"),
     }
+    # Providers skip memory writes for a one-shot: its platform/agent_context look like a live CLI chat.
+    with suppress(Exception):
+        from agent.oneshot_footprint import agent_is_oneshot
+        if agent_is_oneshot(agent):
+            kwargs["session_source"] = "oneshot"
     # Documented in MemoryProvider.initialize: forks tell their shape apart by platform + parent.
     if getattr(agent, "_parent_session_id", None):
         kwargs["parent_session_id"] = agent._parent_session_id

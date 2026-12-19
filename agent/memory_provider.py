@@ -131,6 +131,9 @@ class MemoryProvider(ABC):
         store gives ``False`` and a count of 0 or 1; a ``/branch`` child seeded with copied history
         reports the copy. Read both with ``kwargs.get``: older Hermes omits them. A mid-process
         ``/resume`` rebinds through :meth:`on_session_switch` instead. kwargs may also include
+        ``session_source`` (``"oneshot"`` for a finite one-shot session — ``hermes -z`` / ``chat -q`` /
+        a gateway session launched as one-shot — whose platform and agent_context match a live CLI chat;
+        absent otherwise; read with ``kwargs.get``). kwargs may also include
         ``notice_callback`` — call it once with an ``AgentNotice`` (``agent.credits_tracker.AgentNotice``)
         when the provider pauses or degrades for the session (out of credits, rejected credential).
         Every ``AIAgent`` build passes it (a direct ``MemoryManager.initialize_all()`` call may not —
